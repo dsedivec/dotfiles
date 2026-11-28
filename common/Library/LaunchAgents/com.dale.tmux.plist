@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Runs the tmux server under launchd instead of under iTerm.
+
+A tmux server started from iTerm loses macOS Local Network permission once
+that iTerm process quits (e.g. for an update): non-Apple programs in its panes,
+like Homebrew's ssh, then fail with "No route to host".  A server started here
+is its own responsible process and uses the "tmux" entry under System Settings
+> Privacy & Security > Local Network instead.
+
+bash -l loads the dotfiles so the server gets the normal environment.  The
+exec matters: without it bash stays the job's process and macOS would judge
+local network access by bash instead of tmux.
+
+launchd doesn't expand ~ or $HOME in paths (a job with one fails to start
+with EX_CONFIG), so bash finds tmux on PATH and opens the log itself.  Only
+bash's own path is fixed; /bin/bash is Bash 3.2 and won't do for the
+dotfiles.
+
+A server started with -D doesn't load its plugins until a client connects.
+At login that would be long after tmux-continuum's 10-second window for
+restoring on startup, so the backgrounded loop connects once, as soon as the
+server answers.
+
+Attach with "tmux attach".  KeepAlive restarts the server if it exits,
+including after "tmux kill-server" (tmux-continuum then restores the last
+save).  To stop it for real: launchctl bootout gui/$(id -u)/com.dale.tmux
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.dale.tmux</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/homebrew/bin/bash</string>
+		<string>-l</string>
+		<string>-c</string>
+		<string>(for i in {1..40}; do tmux show -gv default-terminal &amp;&amp; break; sleep 0.25; done) &gt;/dev/null 2&gt;&amp;1 &amp; exec tmux -D &gt;&gt;"$HOME/Library/Logs/com.dale.tmux.log" 2&gt;&amp;1</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>
