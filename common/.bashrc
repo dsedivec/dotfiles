@@ -226,6 +226,9 @@ shopt -s extglob
 
 export TZ=America/Chicago
 export LC_COLLATE=C
+# Terminals normally set LANG, but a shell started by launchd (e.g. the tmux
+# launch agent, com.dale.tmux) gets none, leaving everything in the C locale.
+export LANG=${LANG:-en_US.UTF-8}
 
 if [ -d "$HOME/Maildir/" ]
 then
