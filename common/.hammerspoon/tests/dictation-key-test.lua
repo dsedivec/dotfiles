@@ -134,6 +134,8 @@ local function rcmd(s, down)
   return deliver(s, s.event(types.flagsChanged, RCMD, flags))
 end
 local function tap(s) rcmd(s, true); advance(s, 0.1); rcmd(s, false) end
+-- Second press comes 0.1 s after the first release.
+local function doubleTap(s) tap(s); advance(s, 0.1); tap(s) end
 local function keystroke(s) return deliver(s, s.event(types.keyDown, 0, masks.command)) end
 
 -- Number of synthetic right-command taps sent, after letting key-ups fire.
@@ -158,17 +160,67 @@ end
 
 local function state(m) return m.status().state end
 
-check('quick tap starts hands-free dictation with one synthetic tap', function()
+check('a single quick tap starts at once, then stops after the double-tap window', function()
   local s, m = boot()
   assert(rcmd(s, true) == true, 'physical press was not swallowed')
   advance(s, 0.1)
   assert(rcmd(s, false) == true, 'physical release was not swallowed')
-  assert(toggles(s) == 1, 'expected exactly one toggle')
-  assert(state(m) == 'latched', 'expected hands-free, got '..tostring(state(m)))
+  assert(#s.posted == 2 and s.posted[1].down, 'expected one start tap so far')
+  assert(state(m) == 'pending', 'expected to wait for a second tap, got '..tostring(state(m)))
+  advance(s, 0.5)
+  assert(toggles(s) == 2, 'expected the stray tap to be stopped')
+  assert(state(m) == 'idle', 'expected idle, got '..tostring(state(m)))
   local down, up = s.posted[1], s.posted[2]
   assert(down.flags & masks.deviceRightCommand ~= 0 and down.flags & masks.command ~= 0, 'key-down lacks right-command flags')
   assert(up.flags & masks.deviceRightCommand == 0 and up.flags & masks.command == 0, 'key-up still has command flags')
   assert(down.userdata ~= 0 and down.userdata == up.userdata, 'synthetic events are not marked')
+end)
+
+check('double tap starts hands-free dictation with one synthetic tap', function()
+  local s, m = boot()
+  tap(s); advance(s, 0.1)
+  assert(rcmd(s, true) == true, 'second press was not swallowed')
+  advance(s, 0.1)
+  assert(rcmd(s, false) == true, 'second release was not swallowed')
+  advance(s, 2)
+  assert(toggles(s) == 1, 'expected exactly one toggle')
+  assert(state(m) == 'latched', 'expected hands-free, got '..tostring(state(m)))
+end)
+
+check('a second tap after the window is just another single tap', function()
+  local s, m = boot()
+  tap(s); advance(s, 0.5); tap(s); advance(s, 0.5)
+  assert(toggles(s) == 4, 'expected two start-stop pairs')
+  assert(state(m) == 'idle', 'expected idle, got '..tostring(state(m)))
+end)
+
+check('tap then hold is push-to-talk without restarting', function()
+  local s, m = boot()
+  tap(s); advance(s, 0.1)
+  local before = #s.posted
+  rcmd(s, true)
+  assert(#s.posted == before, 'second press sent a toggle')
+  advance(s, 0.6); rcmd(s, false)
+  assert(toggles(s) == 2, 'expected one start and one stop')
+  assert(state(m) == 'idle', 'expected idle, got '..tostring(state(m)))
+end)
+
+check('a right-command shortcut as the second press counts as a hold', function()
+  local s, m = boot()
+  tap(s); advance(s, 0.1)
+  rcmd(s, true)
+  assert(keystroke(s) == false, 'shortcut key was swallowed')
+  advance(s, 0.1); rcmd(s, false)
+  assert(toggles(s) == 2, 'chord left dictation running')
+  assert(state(m) == 'idle', 'expected idle, got '..tostring(state(m)))
+end)
+
+check('stopping during the double-tap window stops the recording', function()
+  local s, m = boot()
+  tap(s)
+  m.stop()
+  assert(toggles(s) == 2, 'reload left a single tap recording')
+  for _, t in ipairs(s.timers) do assert(not t.alive, 'timer still running') end
 end)
 
 check('holding is push-to-talk', function()
@@ -186,14 +238,14 @@ end)
 
 check('tap while hands-free stops it', function()
   local s, m = boot()
-  tap(s); advance(s, 5); tap(s)
+  doubleTap(s); advance(s, 5); tap(s)
   assert(toggles(s) == 2, 'expected start and stop')
   assert(state(m) == 'idle', 'expected idle, got '..tostring(state(m)))
 end)
 
 check('long press while hands-free only stops', function()
   local s, m = boot()
-  tap(s); advance(s, 5)
+  doubleTap(s); advance(s, 5)
   rcmd(s, true); advance(s, 1); rcmd(s, false)
   assert(toggles(s) == 2, 'long press restarted dictation')
   assert(state(m) == 'idle', 'expected idle, got '..tostring(state(m)))
@@ -274,22 +326,22 @@ end)
 
 check('trusts its own state while the microphone is in use', function()
   local s, m = boot{micInUse=true}
-  tap(s); advance(s, 5); rcmd(s, true)
+  doubleTap(s); advance(s, 5); rcmd(s, true)
   assert(state(m) == 'stopping', 'expected a stop, got '..tostring(state(m)))
 end)
 
 check('resyncs when the microphone shows MacWhisper already stopped', function()
   local s, m = boot()
-  tap(s); advance(s, 5)
+  doubleTap(s); advance(s, 5)
   s.micInUse = false            -- e.g. dictation was cancelled in MacWhisper
-  tap(s)
+  doubleTap(s)
   assert(toggles(s) == 2, 'expected the press to start a new dictation')
   assert(state(m) == 'latched', 'expected hands-free again, got '..tostring(state(m)))
 end)
 
 check('does not resync right after starting, before the microphone opens', function()
   local s, m = boot()
-  tap(s)
+  doubleTap(s)
   s.micInUse = false
   advance(s, 0.3); rcmd(s, true)
   assert(state(m) == 'stopping', 'quick stop was treated as a start')

@@ -1,13 +1,18 @@
-;;; Right ⌘ for MacWhisper dictation: hold to talk, tap for hands-free.
+;;; Right ⌘ for MacWhisper dictation: hold to talk, double-tap for hands-free.
 ;;
 ;; MacWhisper (16.3) has one dictation key and one mode, either push-to-talk
 ;; or toggle.  Set MacWhisper to toggle mode on right ⌘.  This module then
 ;; swallows the physical right ⌘ and sends MacWhisper synthetic taps:
 ;;
-;;   press while idle        tap: recording starts at once
-;;   release after a hold    tap: recording stops (push-to-talk)
-;;   release after a tap     nothing: recording continues (hands-free)
-;;   press while hands-free  tap: recording stops; its release does nothing
+;;   press while idle         tap: recording starts at once
+;;   release after a hold     tap: recording stops (push-to-talk)
+;;   release after a tap      nothing yet: wait double-tap-seconds for a
+;;                            second press; if none comes, tap: recording
+;;                            stops (a stray tap opens the mic only briefly)
+;;   second press in time     nothing: the first recording keeps going;
+;;                            released quickly it stays on (hands-free),
+;;                            after a hold it stops (push-to-talk)
+;;   press while hands-free   tap: recording stops; its release does nothing
 ;;
 ;; Nothing is held down while hands-free, so typing and clicking work
 ;; normally.  A press used in a shortcut (another key or a click while right ⌘
@@ -26,8 +31,12 @@
 
 ;; Tweak from the Lua console, e.g.
 ;;   init_fennel.dictation.config["hold-seconds"] = 0.4
-(local config {;; Shorter presses are taps (hands-free); longer are holds.
+(local config {;; Shorter presses are taps; longer are holds.
                :hold-seconds 0.3
+               ;; After a tap, how long a second press has to start to make
+               ;; it a double tap.  This is also how long a stray tap keeps
+               ;; the microphone open.
+               :double-tap-seconds 0.35
                ;; Delay between each synthetic key-down and its key-up.
                :tap-gap-seconds 0.02
                ;; A press this long after going hands-free first checks the
@@ -45,13 +54,16 @@
 (local marker 0x4D57444B)
 
 ;; :idle      no dictation running
-;; :holding   started on this press; its release decides tap or hold
+;; :holding   recording during this press; its release decides tap or hold
+;; :pending   recording after one tap; waiting for a second press
 ;; :latched   hands-free dictation running
 ;; :stopping  stopped on this press; its release does nothing
 (var state :idle)
 (var pressed-at 0)
 (var latched-at 0)
 (var chorded false)
+(var second-press false)
+(var pending-stop nil)
 (local prefs {})
 (var reported nil)
 (var outstanding 0)
@@ -145,6 +157,18 @@
   (when chord-tap
     (if on? (chord-tap:start) (chord-tap:stop))))
 
+(fn cancel-pending-stop []
+  (when pending-stop
+    (pending-stop:stop)
+    (set pending-stop nil)))
+
+(fn stop-single-tap []
+  "No second press came in time: stop what the single tap started."
+  (set pending-stop nil)
+  (when (= state :pending)
+    (send-toggle)
+    (set state :idle)))
+
 (fn press []
   ;; Another press before the last release means that release went missing
   ;; (e.g. the tap was briefly disabled); work out where that left us.
@@ -152,7 +176,7 @@
     :holding (do (set state :latched) (set latched-at pressed-at))
     :stopping (set state :idle))
   (if (not (active?))
-      (do (set state :idle) false)
+      (do (cancel-pending-stop) (set state :idle) false)
       (let [t (now)
             stop? (and (= state :latched)
                        (or (< (- t latched-at) config.resync-after-seconds)
@@ -161,7 +185,9 @@
           (log.i "no microphone in use, so MacWhisper already stopped; starting again"))
         (set pressed-at t)
         (set chorded false)
-        (send-toggle)
+        (set second-press (= state :pending))
+        ;; A second press in time leaves the first tap's recording running.
+        (if second-press (cancel-pending-stop) (send-toggle))
         (set state (if stop? :stopping :holding))
         (listen-for-chords (= state :holding))
         true)))
@@ -171,7 +197,11 @@
   (case state
     :holding (if (or chorded (>= (- (now) pressed-at) config.hold-seconds))
                  (do (send-toggle) (set state :idle))
-                 (do (set state :latched) (set latched-at (now))))
+                 second-press
+                 (do (set state :latched) (set latched-at (now)))
+                 (do (set state :pending)
+                     (set pending-stop (hs.timer.doAfter config.double-tap-seconds
+                                                         stop-single-tap))))
     :stopping (set state :idle))
   true)
 
@@ -193,6 +223,9 @@
 ;;; Lifecycle
 
 (fn stop []
+  ;; Don't leave a single tap's recording running across a reload.
+  (cancel-pending-stop)
+  (stop-single-tap)
   (flush-key-up)
   (when modifier-tap (modifier-tap:stop))
   (when chord-tap (chord-tap:stop))

@@ -70,7 +70,7 @@
 (my-dark-mode-hook (auto-dark-mode.currently-dark?))
 
 
-;;; MacWhisper dictation: hold right ⌘ to talk, tap it for hands-free
+;;; MacWhisper dictation: hold right ⌘ to talk, double-tap it for hands-free
 
 (local dictation-key (require :dictation-key))
 
