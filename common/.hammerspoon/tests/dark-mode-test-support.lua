@@ -147,6 +147,12 @@ function M.create(paths,o)
     local modules,env={}
     env=setmetatable({hs=hs,os=fakeos,print=function(...) self.logs[#self.logs+1]={...} end,
       require=function(name)
+        -- The entry point also starts the MacWhisper dictation key; it has its
+        -- own test (dictation-key-test.lua), so stub it out here.
+        if name=='dictation-key' then
+          modules[name]=modules[name] or {start=function() end,stop=function() end}
+          return modules[name]
+        end
         local path=({['auto-dark-mode-location']=paths.locator,['auto-dark-mode']=paths.scheduler})[name]
         assert(path,'unexpected module: '..name)
         if not modules[name] then modules[name]=assert(loadfile(path,'t',env))() end

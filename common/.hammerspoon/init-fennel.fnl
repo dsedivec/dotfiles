@@ -70,6 +70,19 @@
 (my-dark-mode-hook (auto-dark-mode.currently-dark?))
 
 
+;;; MacWhisper dictation: hold right ⌘ to talk, tap it for hands-free
+
+(local dictation-key (require :dictation-key))
+
+(let [previous-shutdown hs.shutdownCallback]
+  (set hs.shutdownCallback
+       (fn []
+         (pcall dictation-key.stop)
+         (when previous-shutdown (previous-shutdown)))))
+
+(dictation-key.start)
+
+
 ;;; "Key macros"
 
 (global key-macro-log (hs.logger.new "my-key-macros"))
@@ -416,6 +429,7 @@ See hs.geometry documentation for the syntax of UNIT-RECT."
 
 {: my-dark-mode-hook
  :adm auto-dark-mode
+ :dictation dictation-key
  :send-keys my-send-keys
  : mail-win-watcher
  : mail-hotkeys

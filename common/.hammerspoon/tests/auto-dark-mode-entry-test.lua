@@ -26,7 +26,10 @@ local function boot(options)
     assert(command == '/synthetic/config/update_macos_theme.sh', 'existing theme command changed')
     calls[#calls+1]='hook'; return true
   end}
+  local dictation = {start=function() calls[#calls+1]='dictation-start' end,
+    stop=function() calls[#calls+1]='dictation-stop' end}
   local env = setmetatable({hs=hs,os=fakeos,print=function() end,require=function(name)
+    if name == 'dictation-key' then return dictation end
     assert(name == 'auto-dark-mode'); return adm
   end}, {__index=_G})
   env._G=env
@@ -50,6 +53,19 @@ check('shutdown still invokes the prior handler when scheduler stop throws', fun
   local hs, _, calls = boot{stopError=true}
   assert(pcall(hs.shutdownCallback), 'scheduler cleanup exception escaped the shutdown chain')
   assert(calls[#calls-1]=='stop' and calls[#calls]=='prior', 'prior shutdown handler was skipped')
+end)
+check('entry starts the dictation key, exports it and stops it on shutdown', function()
+  local hs, _, calls, result = boot()
+  local started = false
+  for _, call in ipairs(calls) do if call == 'dictation-start' then started = true end end
+  assert(started, 'dictation key was not started')
+  assert(type(result.dictation) == 'table' and result.dictation.stop, 'dictation key not exported')
+  hs.shutdownCallback()
+  local stoppedAt, darkStoppedAt
+  for i, call in ipairs(calls) do
+    if call == 'dictation-stop' then stoppedAt = i elseif call == 'stop' then darkStoppedAt = i end
+  end
+  assert(stoppedAt and darkStoppedAt and stoppedAt < darkStoppedAt, 'dictation key not stopped on shutdown')
 end)
 check('shutdown works without a previous handler', function()
   local hs, _, calls = boot{noPrior=true}
